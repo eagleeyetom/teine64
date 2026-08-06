@@ -5,9 +5,9 @@
 [![Downloads](https://img.shields.io/github/downloads/eagleeyetom/teine64/total)](https://github.com/eagleeyetom/teine64/releases)
 [![License](https://img.shields.io/github/license/eagleeyetom/teine64)](LICENSE)
 
-Ultra‑light, zero‑window Windows tray utility ("caffeine" style) built on .NET 8 + raw Win32 to keep your system & display awake. Single source file core, instant startup, no dependencies (NativeAOT default).
+Ultra-light, zero-window Windows tray utility ("caffeine" style) built on .NET 10 + raw Win32 to keep your system & display awake. Single source file core, instant startup, no dependencies (NativeAOT default).
 
-Default artifact: NativeAOT self‑contained executable. Alternate artifact: tiny framework‑dependent single-file (~160 KB) if you already have the .NET 8 desktop runtime.
+Default artifact: NativeAOT self-contained executable. Alternate artifact: tiny framework-dependent single-file (~160 KB) if you already have the .NET 10 desktop runtime.
 
 ---
 ## Features
@@ -44,7 +44,7 @@ Artifacts:
 * Teine64.exe (fdd-singlefile) — framework-dependent ultra-small
 
 ## Build
-Requires the .NET 8 SDK. (NativeAOT also needs the Visual C++ build tools on Windows.)
+Requires the .NET 10 SDK. (NativeAOT also needs the Visual C++ build tools on Windows.)
 
 ```powershell
 dotnet build .\src\Teine64\Teine64.csproj -c Release
@@ -61,7 +61,7 @@ Produces a single self-contained native executable (no runtime dependency):
 dotnet publish .\src\Teine64\Teine64.csproj -c Release -r win-x64
 ```
 
-Result: `src/Teine64/bin/Release/net8.0/win-x64/publish/Teine64.exe`
+Result: `src/Teine64/bin/Release/net10.0/win-x64/publish/Teine64.exe`
 
 ### Alternate: framework-dependent ultra-small single file (~160 KB)
 Optional alternative mode (menu: "Simulate Shift+F15") sends a harmless key combination (Shift+F15) every ~59 seconds which some environments prefer when power policies ignore `SetThreadExecutionState`.
@@ -76,7 +76,7 @@ dotnet publish .\src\Teine64\Teine64.csproj -c Release -r win-x64 --self-contain
 ```
 
 ### Approximate Sizes
-* Framework-dependent single-file: ~160 KB (needs .NET 8 runtime)
+* Framework-dependent single-file: ~160 KB (needs .NET 10 runtime)
 * NativeAOT: larger (MBs) — zero dependencies & fastest startup
 * Self-contained managed single-file: between the two
 
