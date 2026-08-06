@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.4.0 (2026-08-06)
+### Changed
+- Migrated from .NET 8 to .NET 10.
+
 ## v0.3.0 (2025-10-08)
 ### Added
 - Optional SimKey mode: periodically sends Shift+F15 (~59s) as alternative keep-awake strategy.

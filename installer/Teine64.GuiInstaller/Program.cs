@@ -30,7 +30,7 @@ internal sealed class MainForm : Form
     private byte[]? _payload;
 
     private const string ProductNameConst = "Teine64";
-    private const string VersionConst = "0.2.0"; // sync manually or with build prop injection
+    private const string VersionConst = "0.4.0";
 
     public MainForm()
     {
