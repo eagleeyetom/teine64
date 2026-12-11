@@ -6,6 +6,7 @@
 - Repaired solution configuration whitespace so CI builds the application instead of silently skipping all projects.
 - Replaced app and installer registry writes with a shared per-user Startup command file; no Installed Apps registration or automatic cleanup of legacy registry entries.
 - Installer embeds the newly generated payload from intermediate output without overwriting the checked-in executable.
+- CI creates a GitHub Release automatically when a new project version reaches `master`/`main`, publishing the installer, both executables with distinct versioned names, and SHA-256 checksums; release notes come from this changelog.
 
 ### Added
 - Installer option "Start Teine64 after installation" (default on); reinstalling closes a running copy first instead of failing on the locked executable or starting a duplicate.

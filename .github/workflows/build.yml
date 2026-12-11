@@ -7,9 +7,20 @@ on:
   pull_request:
     branches: [ master, main ]
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build:
     runs-on: windows-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -22,6 +33,36 @@ jobs:
       - name: Restore
         run: dotnet restore Teine64.sln
 
+      - name: Determine version and release
+        id: release
+        shell: pwsh
+        run: |
+          $version = (dotnet msbuild src/Teine64/Teine64.csproj -getProperty:Version).Trim()
+          if ($LASTEXITCODE -ne 0 -or -not $version) { throw 'Unable to read Version from src/Teine64/Teine64.csproj.' }
+          $tag = "v$version"
+          $isTagPush = $env:GITHUB_REF -like 'refs/tags/v*'
+          $isBranchPush = $env:GITHUB_EVENT_NAME -eq 'push' -and $env:GITHUB_REF -in @('refs/heads/master', 'refs/heads/main')
+
+          if ($isTagPush -and $env:GITHUB_REF_NAME -ne $tag) {
+            throw "Tag $($env:GITHUB_REF_NAME) does not match project version $version. Bump <Version> in src/Teine64/Teine64.csproj or push $tag."
+          }
+
+          $exists = $false
+          if ($isTagPush -or $isBranchPush) {
+            gh release view $tag --repo $env:GITHUB_REPOSITORY *> $null
+            $exists = $LASTEXITCODE -eq 0
+          }
+
+          # Branch pushes release each new version once; tag pushes may refresh an existing release.
+          $create = ($isTagPush -or $isBranchPush) -and -not $exists
+          $update = $isTagPush -and $exists
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "create=$($create.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+          "update=$($update.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+          Write-Host "Version $version; tag $tag; create release: $create; update release: $update"
+          exit 0
+
       - name: Build (Release)
         run: dotnet build Teine64.sln -c Release --no-restore
       - name: Tray regression checks
@@ -32,24 +73,67 @@ jobs:
       - name: Publish framework-dependent single-file (tiny)
         run: dotnet publish src/Teine64/Teine64.csproj -c Release -r win-x64 --self-contained false -p:PublishAot=false -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=false -p:StripSymbols=true -o publish/fdd-singlefile-win-x64
 
-      - name: Upload NativeAOT artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: teine64-aot-win-x64
-          path: publish/aot-win-x64/Teine64.exe
+      - name: Publish GUI installer
+        run: dotnet publish installer/Teine64.GuiInstaller/Teine64.GuiInstaller.csproj -c Release -o publish/installer-win-x64
 
-      - name: Upload tiny single-file artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: teine64-fdd-singlefile-win-x64
-          path: publish/fdd-singlefile-win-x64/Teine64.exe
-
-      - name: Create GitHub Release (tag push only)
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v3
-        with:
-          files: |
-            publish/aot-win-x64/Teine64.exe
-            publish/fdd-singlefile-win-x64/Teine64.exe
+      - name: Prepare release assets
+        shell: pwsh
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.release.outputs.version }}
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          $dir = New-Item -ItemType Directory -Force -Path publish/release
+          Copy-Item publish/aot-win-x64/Teine64.exe (Join-Path $dir "Teine64-$env:TAG-win-x64.exe")
+          Copy-Item publish/fdd-singlefile-win-x64/Teine64.exe (Join-Path $dir "Teine64-$env:TAG-win-x64-framework-dependent.exe")
+          Copy-Item publish/installer-win-x64/Teine64Installer.exe (Join-Path $dir "Teine64Installer-$env:TAG-win-x64.exe")
+          Get-ChildItem $dir -Filter *.exe | Sort-Object Name | ForEach-Object {
+            "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $($_.Name)"
+          } | Set-Content (Join-Path $dir SHA256SUMS.txt) -Encoding ascii
+
+          $lines = Get-Content CHANGELOG.md
+          $start = -1
+          for ($i = 0; $i -lt $lines.Count; $i++) {
+            if ($lines[$i] -match "^## v$([regex]::Escape($env:VERSION))(\s|$)") { $start = $i + 1; break }
+          }
+          if ($start -lt 0) { throw "CHANGELOG.md has no '## v$env:VERSION' section." }
+          $end = $lines.Count
+          for ($i = $start; $i -lt $lines.Count; $i++) {
+            if ($lines[$i] -match '^## ') { $end = $i; break }
+          }
+          $notes = if ($end -gt $start) { ($lines[$start..($end - 1)] -join "`n").Trim() } else { '' }
+          if (-not $notes) { throw "CHANGELOG.md section for v$env:VERSION is empty." }
+          Set-Content publish/release-notes.md $notes -Encoding utf8
+          Get-ChildItem $dir | Format-Table Name, Length
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: teine64-${{ steps.release.outputs.tag }}-win-x64
+          path: publish/release/*
+
+      - name: Create GitHub Release
+        if: steps.release.outputs.create == 'true'
+        shell: pwsh
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          $ghArgs = @('release', 'create', $env:TAG) + (Get-ChildItem publish/release).FullName + @(
+            '--repo', $env:GITHUB_REPOSITORY,
+            '--title', "Teine64 $env:TAG",
+            '--notes-file', 'publish/release-notes.md',
+            '--target', $env:GITHUB_SHA
+          )
+          $ghArgs += if ($env:TAG.Contains('-')) { '--prerelease' } else { '--latest' }
+          gh @ghArgs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Update existing GitHub Release assets (tag rerun)
+        if: steps.release.outputs.update == 'true'
+        shell: pwsh
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          gh release upload $env:TAG (Get-ChildItem publish/release).FullName --repo $env:GITHUB_REPOSITORY --clobber
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          gh release edit $env:TAG --repo $env:GITHUB_REPOSITORY --notes-file publish/release-notes.md
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

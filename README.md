@@ -29,7 +29,7 @@ Creates a hidden window + message loop and registers a tray icon using `Shell_No
 SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED)
 ```
 
-By default it also sends a relative +1/-1 mouse movement immediately and every 45 seconds, matching the keep-awake behavior of the Python tray script. This can be disabled using "Simulate mouse movement (45 seconds)". Application presence indicators (including Teams) are not guaranteed.
+By default it also sends a relative +1/-1 mouse movement immediately and every 45 seconds. This can be disabled using "Simulate mouse movement (45 seconds)". Application presence indicators (including Teams) are not guaranteed.
 
 Simulated input (mouse and Shift+F15) automatically stops while the session is locked or disconnected and while the PC sleeps or hibernates, because Windows rejects input on the lock screen. It resumes immediately after unlock/reconnect/resume; the tooltip shows "Input waiting" meanwhile. A rejected input attempt is silently retried on the next interval and never disables the setting.
 
@@ -46,8 +46,10 @@ Power requests, timed pauses, and simulated input are handled on the window thre
 Grab the latest release from: https://github.com/eagleeyetom/teine64/releases
 
 Artifacts:
-* Teine64.exe (NativeAOT) — standalone
-* Teine64.exe (fdd-singlefile) — framework-dependent ultra-small
+* `Teine64Installer-vX.Y.Z-win-x64.exe` — GUI installer (embeds the NativeAOT app)
+* `Teine64-vX.Y.Z-win-x64.exe` (NativeAOT) — standalone
+* `Teine64-vX.Y.Z-win-x64-framework-dependent.exe` — ultra-small, needs the .NET 10 runtime
+* `SHA256SUMS.txt` — checksums for the executables
 
 ## Build
 Requires the .NET 10 SDK, matching CI. .NET 10 LTS is supported through November 14, 2028; keep the SDK/runtime patched. (NativeAOT also needs the Visual C++ build tools on Windows.)
@@ -131,6 +133,13 @@ The distributable is only the file in `publish/`.
 ## Versioning
 Semantic versioning (MAJOR.MINOR.PATCH). Current: see `CHANGELOG.md`.
 Builds on CI embed file/product version info; InformationalVersion may append commit SHA for traceability.
+
+### Releasing
+1. Bump `<Version>` (and the file/assembly versions) in `src/Teine64/Teine64.csproj`.
+2. Add a matching `## vX.Y.Z (date)` section to `CHANGELOG.md`; it becomes the release notes.
+3. Push to `master`/`main`. After the build and tests pass, CI creates tag `vX.Y.Z` and a GitHub Release with the installer, both executables, and checksums. Versions that already have a release are skipped.
+
+Pushing a `vX.Y.Z` tag manually also works; the tag must match the project version, and re-running it refreshes that release's assets and notes.
 
 ---
 ## License
