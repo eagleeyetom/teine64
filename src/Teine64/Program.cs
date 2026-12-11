@@ -1,6 +1,5 @@
 using System;
 using System.Runtime.InteropServices;
-using System.Threading;
 using System.Reflection;
 using System.IO;
 
@@ -12,6 +11,19 @@ internal static partial class Program
     private const int WM_DESTROY = 0x0002;
     private const int WM_COMMAND = 0x0111;
     private const int WM_USER = 0x0400;
+    private const int WM_TIMER = 0x0113;
+    private const int WM_CLOSE = 0x0010;
+    private const int WM_POWERBROADCAST = 0x0218;
+    private const int PBT_APMSUSPEND = 0x0004;
+    private const int PBT_APMRESUMESUSPEND = 0x0007;
+    private const int PBT_APMRESUMEAUTOMATIC = 0x0012;
+    private const int WM_WTSSESSION_CHANGE = 0x02B1;
+    private const int WTS_CONSOLE_CONNECT = 0x1;
+    private const int WTS_CONSOLE_DISCONNECT = 0x2;
+    private const int WTS_REMOTE_CONNECT = 0x3;
+    private const int WTS_REMOTE_DISCONNECT = 0x4;
+    private const int WTS_SESSION_LOCK = 0x7;
+    private const int WTS_SESSION_UNLOCK = 0x8;
     private const int NIF_MESSAGE = 0x0001;
     private const int NIF_ICON = 0x0002;
     private const int NIF_TIP = 0x0004;
@@ -33,18 +45,24 @@ internal static partial class Program
     private const uint ES_DISPLAY_REQUIRED = 0x00000002;
     private const uint ES_SYSTEM_REQUIRED = 0x00000001;
     private const int NIF_INFO = 0x0010;
-    private static readonly nint HKEY_CURRENT_USER = unchecked((nint)0x80000001);
 
     private static bool _autostart;
     private static bool _simulateKeypressMode = false;
     private const int ID_SIMKEY = 1011;
+    private const int ID_MOUSE = 1012;
+    private static bool _simulateMouse = true;
+    private static DateTime _nextMouseMove;
+    private static DateTime _nextKeypress;
+    private static bool _systemSuspended;
+    private static bool _sessionLocked;
+    private static bool _sessionDisconnected;
+    private static bool _sessionNotifications;
+    private static bool InputAvailable => !_systemSuspended && !_sessionLocked && !_sessionDisconnected;
 
 
     private static bool _active = true;
     private static nint _hWnd;
     private static uint _trayMsgId;
-    private static System.Threading.Timer? _timer;
-    private static System.Threading.Timer? _timedResume;
     private static bool _timedPause;
     private static nint _hInstance;
     private static nint _iconActive;
@@ -59,8 +77,7 @@ internal static partial class Program
         if (startPausedArg)
             _active = false;
         // else keep whatever persisted state said (default true)
-        // Detect autostart from registry if config missing
-        _autostart = DetectAutostart();
+        _autostart = StartupRegistration.IsEnabled;
         _hInstance = GetModuleHandle(null);
         _trayMsgId = WM_USER + 1;
 
@@ -71,15 +88,16 @@ internal static partial class Program
 
         _iconActive = CreateTeaIcon(full:true);
         _iconPaused = CreateTeaIcon(full:false);
+        _sessionNotifications = WTSRegisterSessionNotification(_hWnd, 0);
         AddTrayIcon();
         ApplyExecutionState();
-        _timer = new System.Threading.Timer(_ =>
+        RefreshActivity();
+        if (SetTimer(_hWnd, 1, 1000, 0) == 0)
         {
-            if (_simulateKeypressMode)
-                SimulateKeypress();
-            else
-                ApplyExecutionState();
-        }, null, 59_000, 59_000);
+            ReportError("Could not start the activity timer.");
+            Quit();
+            return 1;
+        }
 
         MSG msg;
         while (GetMessage(out msg, 0, 0, 0) != 0)
@@ -105,6 +123,81 @@ internal static partial class Program
         ModifyTrayIcon();
     }
 
+    private static void RefreshActivity()
+    {
+        var now = DateTime.UtcNow;
+        if (_timedPause && _timedPauseEnd <= now)
+        {
+            _timedPause = false;
+            _timedPauseEnd = null;
+            _active = true;
+            _nextMouseMove = DateTime.MinValue;
+            ApplyExecutionState();
+            ShowBalloon("Teine64", "Auto-resumed after timed pause.");
+        }
+        if (TryScheduleMouseMove(now))
+            SendActivityInput(CreateMouseInputs());
+        if (_active && _simulateKeypressMode && InputAvailable && now >= _nextKeypress)
+        {
+            _nextKeypress = now.AddSeconds(59);
+            SimulateKeypress();
+        }
+        ModifyTrayIcon();
+    }
+
+    private static bool TryScheduleMouseMove(DateTime now)
+    {
+        if (!_active || !_simulateMouse || !InputAvailable || now < _nextMouseMove)
+            return false;
+        _nextMouseMove = now.AddSeconds(45);
+        return true;
+    }
+
+    private static void HandlePowerChange(int eventType)
+    {
+        if (eventType == PBT_APMSUSPEND)
+            _systemSuspended = true;
+        else if (eventType is PBT_APMRESUMESUSPEND or PBT_APMRESUMEAUTOMATIC)
+            ResumeInput(() => _systemSuspended = false);
+    }
+
+    private static void HandleSessionChange(int eventType)
+    {
+        switch (eventType)
+        {
+            case WTS_SESSION_LOCK: _sessionLocked = true; break;
+            case WTS_SESSION_UNLOCK: ResumeInput(() => _sessionLocked = false); break;
+            case WTS_CONSOLE_DISCONNECT or WTS_REMOTE_DISCONNECT: _sessionDisconnected = true; break;
+            case WTS_CONSOLE_CONNECT or WTS_REMOTE_CONNECT: ResumeInput(() => _sessionDisconnected = false); break;
+        }
+        ModifyTrayIcon();
+    }
+
+    private static void ResumeInput(Action clearBlock)
+    {
+        bool wasAvailable = InputAvailable;
+        clearBlock();
+        if (!wasAvailable && InputAvailable)
+        {
+            _nextMouseMove = DateTime.MinValue;
+            _nextKeypress = DateTime.MinValue;
+        }
+    }
+
+    private static INPUT[] CreateMouseInputs()
+    {
+        INPUT[] inputs = new INPUT[2];
+        inputs[0].U.mi.dx = 1;
+        inputs[0].U.mi.dwFlags = 0x0001;
+        inputs[1].U.mi.dx = -1;
+        inputs[1].U.mi.dwFlags = 0x0001;
+        return inputs;
+    }
+
+    // Secure desktops reject SendInput; retry on the next scheduled tick instead of disabling the mode.
+    private static void SendActivityInput(INPUT[] inputs) =>
+        SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
+
     private static void SimulateKeypress()
     {
         if (!_active) return;
@@ -124,7 +217,7 @@ internal static partial class Program
         inputs[3].type = 1;
         inputs[3].U.ki.wVk = 0x10;
         inputs[3].U.ki.dwFlags = 2;
-        SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
+        SendActivityInput(inputs);
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -137,6 +230,17 @@ internal static partial class Program
     private struct InputUnion
     {
         [FieldOffset(0)] public KEYBDINPUT ki;
+        [FieldOffset(0)] public MOUSEINPUT mi;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MOUSEINPUT
+    {
+        public int dx;
+        public int dy;
+        public uint mouseData;
+        public uint dwFlags;
+        public uint time;
+        public nuint dwExtraInfo;
     }
     [StructLayout(LayoutKind.Sequential)]
     private struct KEYBDINPUT
@@ -183,15 +287,13 @@ internal static partial class Program
     private static string BuildTooltip()
     {
         if (_active)
-            return _simulateKeypressMode ? "Teine64 - SimKey Mode" : "Teine64 - Running";
+        {
+            string input = (_simulateMouse ? " | Mouse" : "") + (_simulateKeypressMode ? " | SimKey" : "");
+            return "Teine64 - Running" + (input.Length > 0 && !InputAvailable ? " | Input waiting" : input);
+        }
         if (_timedPause && _timedPauseEnd.HasValue)
         {
             var remaining = _timedPauseEnd.Value - DateTime.UtcNow;
-            if (remaining <= TimeSpan.Zero)
-            {
-                _timedPause = false; _timedPauseEnd = null; _active = true; ApplyExecutionState();
-                return "Teine64 - Running";
-            }
             return $"Teine64 - Paused {Math.Max(0,(int)remaining.TotalMinutes)}m{Math.Max(0,remaining.Seconds):D2}s";
         }
     return _simulateKeypressMode ? "Teine64 - SimKey Paused" : "Teine64 - Paused";
@@ -215,28 +317,35 @@ internal static partial class Program
         {
             // Manual resume cancels timed pause.
             _timedPause = false;
-            _timedResume?.Dispose();
-            _timedResume = null;
             _timedPauseEnd = null;
         }
         else if (!_active)
         {
             // Manual pause cancels any pending timed resume.
             _timedPause = false;
-            _timedResume?.Dispose();
-            _timedResume = null;
             _timedPauseEnd = null;
         }
         ApplyExecutionState();
+        if (_active)
+        {
+            _nextMouseMove = DateTime.MinValue;
+            RefreshActivity();
+        }
         ModifyTrayIcon();
     }
 
     private static void ApplyExecutionState()
     {
         if (_active)
-            SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED);
+        {
+            if (SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED) == 0)
+                ReportError("Windows could not enable sleep prevention.");
+        }
         else
-            SetThreadExecutionState(ES_CONTINUOUS); // clear requirements
+        {
+            if (SetThreadExecutionState(ES_CONTINUOUS) == 0)
+                ReportError("Windows could not clear sleep prevention.");
+        }
     }
 
     private static nint WndProc(nint hWnd, uint msg, nint wParam, nint lParam)
@@ -246,6 +355,23 @@ internal static partial class Program
             int ev = (int)lParam;
             if (ev == WM_RBUTTONUP) ShowContextMenu();
             else if (ev == WM_LBUTTONDBLCLK) Toggle();
+        }
+        else if (msg == WM_TIMER && wParam == 1)
+        {
+            RefreshActivity();
+            return 0;
+        }
+        else if (msg == WM_POWERBROADCAST)
+        {
+            HandlePowerChange((int)wParam);
+            if (InputAvailable) RefreshActivity();
+            return 1;
+        }
+        else if (msg == WM_WTSSESSION_CHANGE)
+        {
+            HandleSessionChange((int)wParam);
+            if (InputAvailable) RefreshActivity();
+            return 0;
         }
         else if (msg == WM_COMMAND)
         {
@@ -273,6 +399,12 @@ internal static partial class Program
                 case ID_SIMKEY:
                     ToggleSimKeyMode();
                     break;
+                case ID_MOUSE:
+                    _simulateMouse = !_simulateMouse;
+                    _nextMouseMove = DateTime.MinValue;
+                    SaveConfig();
+                    RefreshActivity();
+                    break;
                 case ID_ABOUT:
                     ShowAbout();
                     break;
@@ -281,9 +413,10 @@ internal static partial class Program
                     break;
             }
         }
-        else if (msg == WM_DESTROY)
+        else if (msg == WM_DESTROY || msg == WM_CLOSE)
         {
             Quit();
+            return 0;
         }
         return DefWindowProc(hWnd, msg, wParam, lParam);
     }
@@ -291,6 +424,7 @@ internal static partial class Program
     private static void ShowContextMenu()
     {
         nint hMenu = CreatePopupMenu();
+        AppendMenu(hMenu, 0x2, 0, _active ? "Status: Running" : "Status: Stopped");
         AppendMenu(hMenu, 0, ID_TOGGLE, _active ? "Pause Keeping Awake" : "Resume Keeping Awake");
         // Timed pauses
         AppendMenu(hMenu, 0, ID_PAUSE5, LabelForPause(5));
@@ -300,6 +434,7 @@ internal static partial class Program
         AppendMenu(hMenu, _autostart ? 0x8u : 0u, ID_AUTOSTART, "Start with Windows"); // 0x8 = MF_CHECKED
     AppendMenu(hMenu, 0, ID_ABOUT, "About...");
     AppendMenu(hMenu, _simulateKeypressMode ? 0x8u : 0u, ID_SIMKEY, "Simulate Shift+F15");
+        AppendMenu(hMenu, _simulateMouse ? 0x8u : 0u, ID_MOUSE, "Simulate mouse movement (45 seconds)");
     AppendMenu(hMenu, 0x800, 0, string.Empty); // separator (MF_SEPARATOR)
         AppendMenu(hMenu, 0, ID_EXIT, "Exit");
         POINT p;
@@ -328,8 +463,12 @@ internal static partial class Program
 
     private static void Quit()
     {
-        _timer?.Dispose();
-        _timedResume?.Dispose();
+        KillTimer(_hWnd, 1);
+        if (_sessionNotifications)
+        {
+            WTSUnRegisterSessionNotification(_hWnd);
+            _sessionNotifications = false;
+        }
         _active = false;
         ApplyExecutionState();
         RemoveTrayIcon();
@@ -341,25 +480,11 @@ internal static partial class Program
     private static void PauseForMinutes(int minutes)
     {
         if (minutes <= 0) return;
-        _timedResume?.Dispose();
-        _timedResume = null;
         _timedPause = true;
         _active = false;
         _timedPauseEnd = DateTime.UtcNow + TimeSpan.FromMinutes(minutes);
         ApplyExecutionState();
         ModifyTrayIcon();
-        _timedResume = new System.Threading.Timer(_ =>
-        {
-            if (_timedPause && !_active)
-            {
-                _timedPause = false;
-                _timedPauseEnd = null;
-                _active = true;
-                ApplyExecutionState();
-                ModifyTrayIcon();
-                ShowBalloon("Teine64", "Auto-resumed after timed pause.");
-            }
-        }, null, TimeSpan.FromMinutes(minutes), Timeout.InfiniteTimeSpan);
     }
 
     private static void ShowAbout()
@@ -548,72 +673,26 @@ internal static partial class Program
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern bool Shell_NotifyIcon(int dwMessage, ref NOTIFYICONDATA lpdata);
 
     [DllImport("kernel32.dll", SetLastError = false)] private static extern uint SetThreadExecutionState(uint esFlags);
-
-    // Registry (autostart)
-    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern int RegCreateKeyEx(nint hKey, string lpSubKey, int Reserved, string? lpClass, int dwOptions, int samDesired, nint lpSecurityAttributes, out nint phkResult, out uint lpdwDisposition);
-    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern int RegSetValueEx(nint hKey, string lpValueName, int Reserved, uint dwType, string lpData, int cbData);
-    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern int RegDeleteValue(nint hKey, string lpValueName);
-    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern int RegOpenKeyEx(nint hKey, string lpSubKey, int ulOptions, int samDesired, out nint phkResult);
-    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern int RegCloseKey(nint hKey);
-    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern int RegQueryValueEx(nint hKey, string lpValueName, int[]? lpReserved, out uint lpType, System.Text.StringBuilder? lpData, ref uint lpcbData);
+    [DllImport("user32.dll", SetLastError = true)] private static extern nuint SetTimer(nint hWnd, nuint id, uint interval, nint callback);
+    [DllImport("user32.dll", SetLastError = true)] private static extern bool KillTimer(nint hWnd, nuint id);
+    [DllImport("wtsapi32.dll", SetLastError = true)] private static extern bool WTSRegisterSessionNotification(nint hWnd, uint flags);
+    [DllImport("wtsapi32.dll", SetLastError = true)] private static extern bool WTSUnRegisterSessionNotification(nint hWnd);
 
     private static void ToggleAutostart()
     {
-        SetAutostart(!_autostart);
-        ModifyTrayIcon(); // refresh tooltip (unchanged) but keeps consistency
-    }
-
-    private static void SetAutostart(bool enable)
-    {
-        string subKey = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-        nint hKey;
-        const int KEY_WRITE = 0x20006; // composite rights
-        int rc = RegCreateKeyEx(HKEY_CURRENT_USER, subKey, 0, null, 0, KEY_WRITE, 0, out hKey, out _);
-        if (rc != 0) return;
         try
         {
-            if (enable)
-            {
-                string exe = ProcessPath();
-                if (!string.IsNullOrWhiteSpace(exe))
-                {
-                    int bytes = (exe.Length + 1) * 2;
-                    RegSetValueEx(hKey, "Teine64", 0, 1, exe, bytes); // REG_SZ
-                    _autostart = true;
-                }
-            }
-            else
-            {
-                RegDeleteValue(hKey, "Teine64");
-                _autostart = false;
-            }
+            StartupRegistration.SetEnabled(!_autostart,
+                Environment.ProcessPath ?? throw new InvalidOperationException("Cannot locate the application executable."));
+            _autostart = StartupRegistration.IsEnabled;
         }
-        finally { RegCloseKey(hKey); }
-    }
-
-    private static bool DetectAutostart()
-    {
-        string subKey = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-        const int KEY_READ = 0x20019;
-        nint hKey;
-        int rc = RegOpenKeyEx(HKEY_CURRENT_USER, subKey, 0, KEY_READ, out hKey);
-        if (rc != 0) return false;
-        try
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
         {
-            uint type;
-            uint size = 1024;
-            var sb = new System.Text.StringBuilder((int)size / 2);
-            int rc2 = RegQueryValueEx(hKey, "Teine64", null, out type, sb, ref size);
-            if (rc2 != 0 || type != 1) return false;
-            return !string.IsNullOrWhiteSpace(sb.ToString());
+            ReportError("Could not change autostart: " + ex.Message);
         }
-        finally { RegCloseKey(hKey); }
     }
 
-    private static string ProcessPath()
-    {
-        try { return Environment.ProcessPath ?? System.Diagnostics.Process.GetCurrentProcess().MainModule?.FileName ?? ""; } catch { return ""; }
-    }
+    private static void ReportError(string message) => MessageBox(_hWnd, message, "Teine64", 0x10);
 
     // Config persistence
     private static string ConfigDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Teine64");
@@ -628,11 +707,14 @@ internal static partial class Program
             {
                 var t = line.Trim();
                 if (t.StartsWith("active=", StringComparison.OrdinalIgnoreCase)) _active = t.EndsWith("1");
-                else if (t.StartsWith("autostart=", StringComparison.OrdinalIgnoreCase)) _autostart = t.EndsWith("1");
                 else if (t.StartsWith("simkey=", StringComparison.OrdinalIgnoreCase)) _simulateKeypressMode = t.EndsWith("1");
+                else if (t.StartsWith("mouse=", StringComparison.OrdinalIgnoreCase)) _simulateMouse = t.EndsWith("1");
             }
         }
-        catch { _active = true; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            ReportError("Could not load settings: " + ex.Message);
+        }
     }
 
     private static void SaveConfig()
@@ -641,8 +723,11 @@ internal static partial class Program
         {
             Directory.CreateDirectory(ConfigDir);
             // Always persist active=1 so default startup state is Running unless overridden by --paused
-            File.WriteAllText(ConfigPath, $"active=1\nautostart={(_autostart ? 1 : 0)}\nsimkey={(_simulateKeypressMode ? 1 : 0)}\n");
+            File.WriteAllText(ConfigPath, $"active=1\nsimkey={(_simulateKeypressMode ? 1 : 0)}\nmouse={(_simulateMouse ? 1 : 0)}\n");
         }
-        catch { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            ReportError("Could not save settings: " + ex.Message);
+        }
     }
 }

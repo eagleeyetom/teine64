@@ -25,13 +25,18 @@
     <Optimize>true</Optimize>
   </PropertyGroup>
   <ItemGroup>
-    <EmbeddedResource Include="Payload/Teine64.exe" LogicalName="Teine64Payload" />
+    <Compile Include="..\..\src\Shared\StartupRegistration.cs" Link="StartupRegistration.cs" />
   </ItemGroup>
 
   <!-- Generate NativeAOT self-contained payload before building and embed it -->
-  <Target Name="GenerateAotPayload" BeforeTargets="BeforeCompile">
-    <MakeDir Directories="Payload" />
-    <Exec Command="dotnet publish ../../src/Teine64/Teine64.csproj -c Release -r win-x64 -p:PublishAot=true -p:SelfContained=true -p:PublishSingleFile=false -o Payload" />
-    <!-- Copy produced exe into Payload root as Teine64.exe (publish directory may already be correct) -->
+  <Target Name="GenerateAotPayload" BeforeTargets="PrepareForBuild">
+    <PropertyGroup>
+      <GeneratedPayloadDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'Payload'))</GeneratedPayloadDir>
+    </PropertyGroup>
+    <MakeDir Directories="$(GeneratedPayloadDir)" />
+    <Exec WorkingDirectory="$(MSBuildProjectDirectory)" Command="dotnet publish &quot;..\..\src\Teine64\Teine64.csproj&quot; -c Release -r win-x64 -p:PublishAot=true -p:SelfContained=true -p:PublishSingleFile=false -o &quot;$(GeneratedPayloadDir).&quot;" />
+    <ItemGroup>
+      <EmbeddedResource Include="$(GeneratedPayloadDir)Teine64.exe" LogicalName="Teine64Payload" />
+    </ItemGroup>
   </Target>
 </Project>

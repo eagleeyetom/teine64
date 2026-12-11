@@ -3,7 +3,6 @@ using System.IO;
 using System.Diagnostics;
 using System.Reflection;
 using System.Windows.Forms;
-using Microsoft.Win32;
 
 namespace Teine64Installer;
 
@@ -23,6 +22,7 @@ internal sealed class MainForm : Form
     private readonly Button _uninstallBtn;
     private readonly Button _exitBtn;
     private readonly CheckBox _autostart;
+    private readonly CheckBox _launchAfterInstall;
     private readonly ProgressBar _progress;
     private readonly Label _status;
     private readonly string _installDir;
@@ -30,7 +30,6 @@ internal sealed class MainForm : Form
     private byte[]? _payload;
 
     private const string ProductNameConst = "Teine64";
-    private const string VersionConst = "0.4.0";
 
     public MainForm()
     {
@@ -38,7 +37,7 @@ internal sealed class MainForm : Form
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false; MinimizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new System.Drawing.Size(420, 210);
+        ClientSize = new System.Drawing.Size(420, 235);
 
         _installDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), ProductNameConst);
         _exePathTarget = Path.Combine(_installDir, "Teine64.exe");
@@ -47,21 +46,23 @@ internal sealed class MainForm : Form
         var pathBox = new TextBox { Left = 12, Top = 32, Width = 390, ReadOnly = true, Text = _exePathTarget };
 
         _autostart = new CheckBox { Left = 12, Top = 60, Width = 300, Text = "Start with Windows" };
+        _launchAfterInstall = new CheckBox { Left = 12, Top = 84, Width = 300, Text = "Start Teine64 after installation", Checked = true };
 
-        _installBtn = new Button { Text = "Install", Left = 12, Width = 80, Top = 100 }; _installBtn.Click += (_, __) => Install();
-        _uninstallBtn = new Button { Text = "Uninstall", Left = 100, Width = 80, Top = 100 }; _uninstallBtn.Click += (_, __) => Uninstall();
-        _exitBtn = new Button { Text = "Exit", Left = 188, Width = 80, Top = 100 }; _exitBtn.Click += (_, __) => Close();
+        _installBtn = new Button { Text = "Install", Left = 12, Width = 80, Top = 124 }; _installBtn.Click += (_, __) => Install();
+        _uninstallBtn = new Button { Text = "Uninstall", Left = 100, Width = 80, Top = 124 }; _uninstallBtn.Click += (_, __) => Uninstall();
+        _exitBtn = new Button { Text = "Exit", Left = 188, Width = 80, Top = 124 }; _exitBtn.Click += (_, __) => Close();
 
-        _progress = new ProgressBar { Left = 12, Top = 140, Width = 390, Style = ProgressBarStyle.Blocks, Minimum = 0, Maximum = 100, Value = 0 };
-        _status = new Label { Left = 12, Top = 170, Width = 390, AutoSize = false, Text = "Ready" };
+        _progress = new ProgressBar { Left = 12, Top = 164, Width = 390, Style = ProgressBarStyle.Blocks, Minimum = 0, Maximum = 100, Value = 0 };
+        _status = new Label { Left = 12, Top = 194, Width = 390, AutoSize = false, Text = "Ready" };
 
-        Controls.AddRange(new Control[] { lbl, pathBox, _autostart, _installBtn, _uninstallBtn, _exitBtn, _progress, _status });
+        Controls.AddRange(new Control[] { lbl, pathBox, _autostart, _launchAfterInstall, _installBtn, _uninstallBtn, _exitBtn, _progress, _status });
 
         Load += (_, __) => DetectState();
     }
 
     private void DetectState()
     {
+        _autostart.Checked = StartupRegistration.IsEnabled;
         if (File.Exists(_exePathTarget))
         {
             _status.Text = "Installed";
@@ -85,19 +86,20 @@ internal sealed class MainForm : Form
             _progress.Value = 10;
             _payload ??= LoadPayload();
             if (_payload.Length == 0) throw new InvalidOperationException("Embedded payload empty.");
+            StopRunningInstances();
             File.WriteAllBytes(_exePathTarget, _payload);
             _progress.Value = 70;
 
-            if (_autostart.Checked)
-                SetAutostart(true);
-
-            RegisterUninstall();
+            StartupRegistration.SetEnabled(_autostart.Checked, _exePathTarget);
 
             _progress.Value = 100;
             _status.Text = "Installed successfully.";
 
-            // Launch
-            try { Process.Start(new ProcessStartInfo(_exePathTarget) { UseShellExecute = true }); } catch { }
+            if (_launchAfterInstall.Checked)
+            {
+                Process.Start(new ProcessStartInfo(_exePathTarget) { UseShellExecute = true });
+                _status.Text = "Installed successfully. Teine64 is running in the system tray.";
+            }
         }
         catch (Exception ex)
         {
@@ -105,7 +107,8 @@ internal sealed class MainForm : Form
         }
         finally
         {
-            DetectState();
+            _installBtn.Enabled = true;
+            _uninstallBtn.Enabled = File.Exists(_exePathTarget);
         }
     }
 
@@ -117,24 +120,19 @@ internal sealed class MainForm : Form
             _status.Text = "Uninstalling...";
             _progress.Value = 30;
 
-            // Stop running instances
-            foreach (var p in Process.GetProcessesByName("Teine64"))
-            {
-                try { p.CloseMainWindow(); if (!p.WaitForExit(500)) p.Kill(); } catch { }
-            }
+            StopRunningInstances();
 
             if (File.Exists(_exePathTarget))
             {
-                try { File.Delete(_exePathTarget); } catch { }
+                File.Delete(_exePathTarget);
             }
 
             if (Directory.Exists(_installDir) && Directory.GetFiles(_installDir).Length == 0)
             {
-                try { Directory.Delete(_installDir); } catch { }
+                Directory.Delete(_installDir);
             }
 
-            RemoveAutostart();
-            RemoveUninstallReg();
+            StartupRegistration.SetEnabled(false, _exePathTarget);
             _progress.Value = 100;
             _status.Text = "Uninstalled.";
         }
@@ -144,7 +142,20 @@ internal sealed class MainForm : Form
         }
         finally
         {
-            DetectState();
+            _installBtn.Enabled = true;
+            _uninstallBtn.Enabled = File.Exists(_exePathTarget);
+            _autostart.Checked = StartupRegistration.IsEnabled;
+        }
+    }
+
+    private static void StopRunningInstances()
+    {
+        foreach (var p in Process.GetProcessesByName("Teine64"))
+        {
+            using (p)
+            {
+                try { p.CloseMainWindow(); if (!p.WaitForExit(500)) { p.Kill(); p.WaitForExit(5000); } } catch { }
+            }
         }
     }
 
@@ -165,49 +176,4 @@ internal sealed class MainForm : Form
         return ms.ToArray();
     }
 
-    private void SetAutostart(bool enable)
-    {
-        try
-        {
-            using var run = Registry.CurrentUser.OpenSubKey("Software\\Microsoft\\Windows\\CurrentVersion\\Run", writable: true)!;
-            if (enable)
-                run.SetValue(ProductNameConst, '"' + _exePathTarget + '"');
-            else if (run.GetValue(ProductNameConst) != null)
-                run.DeleteValue(ProductNameConst, false);
-        }
-        catch { }
-    }
-
-    private void RemoveAutostart() => SetAutostart(false);
-
-    private void RegisterUninstall()
-    {
-        try
-        {
-            string keyPath = $"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{ProductNameConst}";
-            using var k = Registry.CurrentUser.CreateSubKey(keyPath)!;
-            k.SetValue("DisplayName", ProductNameConst);
-            k.SetValue("DisplayVersion", VersionConst);
-            k.SetValue("Publisher", ProductNameConst);
-            k.SetValue("InstallDate", DateTime.UtcNow.ToString("yyyyMMdd"));
-            k.SetValue("InstallLocation", _installDir);
-            k.SetValue("DisplayIcon", _exePathTarget);
-            k.SetValue("NoModify", 1, RegistryValueKind.DWord);
-            k.SetValue("NoRepair", 1, RegistryValueKind.DWord);
-            // For user uninstall re-run installer with /remove (not implemented); we can point to this installer itself
-            var self = Environment.ProcessPath!;
-            k.SetValue("UninstallString", "\"" + self + "\" /uninstall");
-        }
-        catch { }
-    }
-
-    private void RemoveUninstallReg()
-    {
-        try
-        {
-            string keyPath = $"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{ProductNameConst}";
-            Registry.CurrentUser.DeleteSubKeyTree(keyPath, false);
-        }
-        catch { }
-    }
 }

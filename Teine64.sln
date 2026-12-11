@@ -7,22 +7,22 @@ EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Teine64.GuiInstaller", "installer/Teine64.GuiInstaller/Teine64.GuiInstaller.csproj", "{2F5C2EB9-0A88-4D94-BDB7-27D8E68BB4E5}"
 EndProject
 Global
-\tGlobalSection(SolutionConfigurationPlatforms) = preSolution
-\t\tDebug|Any CPU = Debug|Any CPU
-\t\tRelease|Any CPU = Release|Any CPU
-\tEndGlobalSection
-\tGlobalSection(ProjectConfigurationPlatforms) = postSolution
-\t\t{8A3A3E7E-BE4A-4F6C-9C3F-0F2F55C1F1E2}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
-\t\t{8A3A3E7E-BE4A-4F6C-9C3F-0F2F55C1F1E2}.Debug|Any CPU.Build.0 = Debug|Any CPU
-\t\t{8A3A3E7E-BE4A-4F6C-9C3F-0F2F55C1F1E2}.Release|Any CPU.ActiveCfg = Release|Any CPU
-\t\t{8A3A3E7E-BE4A-4F6C-9C3F-0F2F55C1F1E2}.Release|Any CPU.Build.0 = Release|Any CPU
+    GlobalSection(SolutionConfigurationPlatforms) = preSolution
+        Debug|Any CPU = Debug|Any CPU
+        Release|Any CPU = Release|Any CPU
+    EndGlobalSection
+    GlobalSection(ProjectConfigurationPlatforms) = postSolution
+        {8A3A3E7E-BE4A-4F6C-9C3F-0F2F55C1F1E2}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+        {8A3A3E7E-BE4A-4F6C-9C3F-0F2F55C1F1E2}.Debug|Any CPU.Build.0 = Debug|Any CPU
+        {8A3A3E7E-BE4A-4F6C-9C3F-0F2F55C1F1E2}.Release|Any CPU.ActiveCfg = Release|Any CPU
+        {8A3A3E7E-BE4A-4F6C-9C3F-0F2F55C1F1E2}.Release|Any CPU.Build.0 = Release|Any CPU
 		{2F5C2EB9-0A88-4D94-BDB7-27D8E68BB4E5}.Debug|Any CPU.ActiveCfg = Release|Any CPU
 		{2F5C2EB9-0A88-4D94-BDB7-27D8E68BB4E5}.Release|Any CPU.ActiveCfg = Release|Any CPU
-\tEndGlobalSection
-\tGlobalSection(SolutionProperties) = preSolution
-\t\tHideSolutionNode = FALSE
-\tEndGlobalSection
-\tGlobalSection(ExtensibilityGlobals) = postSolution
-\t\tSolutionGuid = {7E8D2B47-8B4B-4F9D-9E6A-7C5F4BA7D5A2}
-\tEndGlobalSection
+    EndGlobalSection
+    GlobalSection(SolutionProperties) = preSolution
+        HideSolutionNode = FALSE
+    EndGlobalSection
+    GlobalSection(ExtensibilityGlobals) = postSolution
+        SolutionGuid = {7E8D2B47-8B4B-4F9D-9E6A-7C5F4BA7D5A2}
+    EndGlobalSection
 EndGlobal

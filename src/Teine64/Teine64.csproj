@@ -26,14 +26,14 @@
     <EnableDefaultItems>false</EnableDefaultItems>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ApplicationIcon>Resources\teine64.ico</ApplicationIcon>
-  <Version>0.4.0</Version>
-  <FileVersion>0.4.0.0</FileVersion>
-  <AssemblyVersion>0.4.0.0</AssemblyVersion>
-  <InformationalVersion>0.4.0</InformationalVersion>
+  <Version>0.5.0</Version>
+  <FileVersion>0.5.0.0</FileVersion>
+  <AssemblyVersion>0.5.0.0</AssemblyVersion>
+  <InformationalVersion>0.5.0</InformationalVersion>
   </PropertyGroup>
   <!-- If building under GitHub Actions, append commit SHA to InformationalVersion -->
   <PropertyGroup Condition="'$(GITHUB_SHA)' != ''">
-    <InformationalVersion>0.2.0+$(GITHUB_SHA)</InformationalVersion>
+    <InformationalVersion>$(Version)+$(GITHUB_SHA)</InformationalVersion>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)'=='Release'">
     <DebugType>none</DebugType>
@@ -41,6 +41,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Program.cs" />
+    <Compile Include="..\Shared\StartupRegistration.cs" Link="StartupRegistration.cs" />
     <None Include="Resources\teine64.ico" Condition="Exists('Resources\\teine64.ico')" />
   </ItemGroup>
 
