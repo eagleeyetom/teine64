@@ -9,6 +9,16 @@ internal static class BehaviorTests
 
     private static int Main(string[] args)
     {
+        string? mutexProbe = Environment.GetEnvironmentVariable("TEINE64_TEST_MUTEX_PROBE");
+        if (mutexProbe != null)
+        {
+            string name = Environment.GetEnvironmentVariable("TEINE64_TEST_MUTEX_NAME")
+                ?? throw new InvalidOperationException("No test mutex name.");
+            using var instance = new SingleInstanceGuard(name);
+            File.WriteAllText(mutexProbe, instance.IsFirstInstance ? "1" : "0");
+            return 0;
+        }
+
         string? probe = Environment.GetEnvironmentVariable("TEINE64_TEST_STARTUP_PROBE");
         if (probe != null)
         {
@@ -18,6 +28,10 @@ internal static class BehaviorTests
 
         CheckStartupCommand();
         Console.WriteLine("PASS: Startup command validation, escaping, and launch");
+        CheckSingleInstanceGuard();
+        Console.WriteLine("PASS: Single-instance mutex ownership");
+        CheckStartMenuShortcut();
+        Console.WriteLine("PASS: Start Menu shortcut creation and removal");
         CheckMouseInput();
         CheckMouseSchedule();
         CheckSessionAndPowerTransitions();
@@ -31,6 +45,69 @@ internal static class BehaviorTests
             Console.WriteLine("PASS: Tray icon registration and removal");
         }
         return 0;
+    }
+
+    private static void CheckSingleInstanceGuard()
+    {
+        string name = @"Local\Teine64.Tests." + Guid.NewGuid().ToString("N");
+        using (var first = new SingleInstanceGuard(name))
+        {
+            Require(first.IsFirstInstance, "The first instance did not acquire the mutex.");
+            using var second = new SingleInstanceGuard(name);
+            Require(!second.IsFirstInstance, "A second instance acquired the same mutex.");
+
+            string root = Path.Combine(Path.GetTempPath(), "Teine64-mutex-tests-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            string marker = Path.Combine(root, "acquired");
+            var start = new ProcessStartInfo(Environment.ProcessPath
+                ?? throw new InvalidOperationException("No test executable path."))
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            start.Environment["TEINE64_TEST_MUTEX_PROBE"] = marker;
+            start.Environment["TEINE64_TEST_MUTEX_NAME"] = name;
+            try
+            {
+                using var child = Process.Start(start) ?? throw new InvalidOperationException("Could not launch mutex probe.");
+                if (!child.WaitForExit(30_000))
+                {
+                    child.Kill(entireProcessTree: true);
+                    child.WaitForExit();
+                    throw new InvalidOperationException("Mutex probe did not exit.");
+                }
+                Require(child.ExitCode == 0, "Mutex probe failed.");
+                Require(File.Exists(marker) && File.ReadAllText(marker) == "0",
+                    "A second process acquired the mutex already held by the first.");
+            }
+            finally
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+
+        using var afterRelease = new SingleInstanceGuard(name);
+        Require(afterRelease.IsFirstInstance, "The mutex was not released when the first instance exited.");
+    }
+
+    private static void CheckStartMenuShortcut()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "Teine64-shortcut-tests-" + Guid.NewGuid().ToString("N"));
+        string shortcutPath = Path.Combine(root, "Teine64.lnk");
+        string executablePath = Environment.ProcessPath ?? throw new InvalidOperationException("No test executable path.");
+        try
+        {
+            StartMenuShortcut.Create(executablePath, shortcutPath);
+            Require(File.Exists(shortcutPath) && new FileInfo(shortcutPath).Length > 0,
+                "The Start Menu shortcut was not created.");
+            StartMenuShortcut.Remove(shortcutPath);
+            Require(!File.Exists(shortcutPath), "The Start Menu shortcut was not removed.");
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
+        }
     }
 
     private static void CheckStartupCommand()

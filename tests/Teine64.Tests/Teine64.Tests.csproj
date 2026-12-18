@@ -10,5 +10,7 @@
   <ItemGroup>
     <Compile Include="..\..\src\Teine64\Program.cs" Link="TrayProgram.cs" />
     <Compile Include="..\..\src\Shared\StartupRegistration.cs" Link="StartupRegistration.cs" />
+    <Compile Include="..\..\src\Shared\SingleInstanceGuard.cs" Link="SingleInstanceGuard.cs" />
+    <Compile Include="..\..\installer\Teine64.GuiInstaller\StartMenuShortcut.cs" Link="StartMenuShortcut.cs" />
   </ItemGroup>
 </Project>

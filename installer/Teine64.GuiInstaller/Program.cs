@@ -90,6 +90,7 @@ internal sealed class MainForm : Form
             File.WriteAllBytes(_exePathTarget, _payload);
             _progress.Value = 70;
 
+            StartMenuShortcut.CreateForInstalledApp(_exePathTarget);
             StartupRegistration.SetEnabled(_autostart.Checked, _exePathTarget);
 
             _progress.Value = 100;
@@ -133,6 +134,7 @@ internal sealed class MainForm : Form
             }
 
             StartupRegistration.SetEnabled(false, _exePathTarget);
+            StartMenuShortcut.RemoveForInstalledApp();
             _progress.Value = 100;
             _status.Text = "Uninstalled.";
         }

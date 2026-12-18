@@ -71,6 +71,10 @@ internal static partial class Program
 
     public static int Main(string[] args)
     {
+        using var singleInstance = new SingleInstanceGuard(@"Local\Teine64");
+        if (!singleInstance.IsFirstInstance)
+            return 0;
+
         // Load persisted config (if any) before parsing args
         LoadConfig();
         bool startPausedArg = HasArg(args, "--paused");

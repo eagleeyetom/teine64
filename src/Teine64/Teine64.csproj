@@ -42,6 +42,7 @@
   <ItemGroup>
     <Compile Include="Program.cs" />
     <Compile Include="..\Shared\StartupRegistration.cs" Link="StartupRegistration.cs" />
+    <Compile Include="..\Shared\SingleInstanceGuard.cs" Link="SingleInstanceGuard.cs" />
     <None Include="Resources\teine64.ico" Condition="Exists('Resources\\teine64.ico')" />
   </ItemGroup>
 
