@@ -90,7 +90,7 @@ dotnet publish .\src\Teine64\Teine64.csproj -c Release -r win-x64 --self-contain
 
 ---
 ## Usage
-Launch `Teine64.exe` (it appears in tray only).
+Launch `Teine64.exe` (it appears in tray only). Only one Teine64 instance runs per Windows session, regardless of where its executable is located.
 
 Arguments:
 * `--paused` start in paused state.
@@ -108,16 +108,16 @@ Settings are stored in `%APPDATA%\Teine64\config.ini` (`simkey=0/1`, `mouse=0/1`
 
 "Start with Windows" creates/removes `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\Teine64.cmd` (or Windows' configured per-user Startup folder). The command file launches the current executable; it may briefly show a console at sign-in. Moving the executable requires turning autostart off and on again.
 
-Neither the application nor the GUI installer creates, updates, or deletes registry entries. The installer uses the same Startup-folder mechanism and no longer registers an entry in Windows Installed Apps. "Start Teine64 after installation" (checked by default) launches the app when installation finishes; any running copy is closed before files are replaced. Use the GUI installer again to uninstall, or remove the executable and Startup file manually. Old versions' registry entries are deliberately left untouched; remove those manually if migrating from registry-based autostart to avoid launching twice.
+Neither the application nor the GUI installer creates, updates, or deletes registry entries. The installer uses the same Startup-folder mechanism and no longer registers an entry in Windows Installed Apps. "Start Teine64 after installation" (checked by default) launches the app when installation finishes; any running copy is closed before files are replaced. Use the GUI installer again to uninstall, or remove the executable, Startup file, and Start Menu shortcut manually. Old versions' registry entries are deliberately left untouched; remove those manually if migrating from registry-based autostart to avoid launching twice.
 
-The GUI installer always embeds a freshly published NativeAOT executable from its intermediate build directory, not the legacy checked-in payload.
+The GUI installer creates a Teine64 shortcut in the current user's Start Menu when installing and removes it when uninstalling. It always embeds a freshly published NativeAOT executable from its intermediate build directory, not the legacy checked-in payload.
 
 ### Regression checks
 Run the dependency-free Windows regression harness:
 ```powershell
 dotnet run --project .\tests\Teine64.Tests\Teine64.Tests.csproj -c Release
 ```
-It checks Startup command quoting/launching, native input layout, the 45-second mouse interval, and pause/resume behavior without changing registry entries or sending simulated user input.
+It checks Startup command quoting/launching, single-instance locking, Start Menu shortcut creation/removal, native input layout, the 45-second mouse interval, and pause/resume behavior without changing registry entries or sending simulated user input.
 On an interactive Windows desktop, append `-- --tray` to also verify that Windows actually registers and removes the tray icon.
 
 ---
